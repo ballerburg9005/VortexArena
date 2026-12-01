@@ -132,7 +132,11 @@ public sealed class Hagar : Weapon
             // QC wr_think: W_Hagar_Attack2_Load(...) "must always run each frame". The driver calls
             // WrThink(Primary) every tick (the per-tick upkeep path) with the held buttons recorded on the
             // slot state, so the loadable-secondary charge machine runs here — it reads ATCK/ATCK2 itself.
-            if (loadableSecondary)
+            // Do not continue accumulating a salvo once this weapon is being lowered.
+            // WrGoneThink releases the loaded rockets on switch; the driver still calls
+            // WrThink on the outgoing weapon during WS_DROP for per-tick upkeep, so
+            // without this gate it can begin charging AGAIN while the next gun raises.
+            if (loadableSecondary && actor.WeaponState(slot).State is not (WeaponFireState.Drop or WeaponFireState.Clear))
                 AttackLoad(actor, slot);
 
             // QC: the primary only fires while NOT loading / awaiting reset (the hagar_load / hagar_loadblock
