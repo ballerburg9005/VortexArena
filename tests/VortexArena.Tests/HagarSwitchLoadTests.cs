@@ -111,6 +111,67 @@ public class HagarSwitchLoadTests : IDisposable
     }
 
     [Fact]
+    public void PartialChargeReleasesExactlyItsLoadedRocketCount()
+    {
+        var (f, p, _, _, st, sounds) = Setup();
+        float now = 1f;
+        void Tick(int frames, bool primary, bool secondary)
+        {
+            for (int i = 0; i < frames; i++)
+            {
+                f.GameClock.Time = now;
+                WeaponFireDriver.Frame(p, new MovementInput
+                {
+                    ButtonAttack1 = primary, ButtonAttack2 = secondary, FrameTime = 1f / 72f,
+                });
+                now += 1f / 72f;
+            }
+        }
+
+        Tick(72, false, false);
+        Tick(43, false, true); // two charge ticks (at time 2.0 and 2.5), not four
+        Assert.Equal(2, st.HagarLoad);
+        Assert.Equal(38f, p.GetResource(ResourceType.Rockets));
+        Assert.DoesNotContain("weapons/hagar_fire.wav", sounds);
+        Tick(1, false, false);
+        Assert.Equal(0, st.HagarLoad);
+        Assert.Equal(2, f.Entities.FindByClass("missile").Count(m => m.NetName == "hagar" && m.Owner == p));
+        Assert.Equal(1, sounds.Count(s => s == "weapons/hagar_fire.wav"));
+        Assert.Equal(Weapon.WFrameFire2, st.FireAnimFrame);
+    }
+
+    [Fact]
+    public void PrimaryWhileChargingAbortsAndRefundsInsteadOfFiring()
+    {
+        var (f, p, _, _, st, sounds) = Setup();
+        float now = 1f;
+        void Tick(int frames, bool primary, bool secondary)
+        {
+            for (int i = 0; i < frames; i++)
+            {
+                f.GameClock.Time = now;
+                WeaponFireDriver.Frame(p, new MovementInput
+                {
+                    ButtonAttack1 = primary, ButtonAttack2 = secondary, FrameTime = 1f / 72f,
+                });
+                now += 1f / 72f;
+            }
+        }
+
+        Tick(72, false, false);
+        Tick(43, false, true);
+        Assert.Equal(2, st.HagarLoad);
+        Tick(1, true, true);
+        Assert.Equal(0, st.HagarLoad);
+        Assert.True(st.HagarLoadBlock); // must release alt fire to start a new charge
+        Assert.Equal(40f, p.GetResource(ResourceType.Rockets));
+        Assert.DoesNotContain("weapons/hagar_fire.wav", sounds);
+        Assert.Empty(f.Entities.FindByClass("missile").Where(m => m.NetName == "hagar"));
+        Tick(1, false, false);
+        Assert.False(st.HagarLoadBlock);
+    }
+
+    [Fact]
     public void SwitchingWhileHoldingLoadedSecondaryReleasesOnceAndStopsCharging()
     {
         var (f, p, hagar, mortar, st, sounds) = Setup();
