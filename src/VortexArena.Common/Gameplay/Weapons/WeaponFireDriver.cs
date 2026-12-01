@@ -247,8 +247,19 @@ public static class WeaponFireDriver
         switch (st.State)
         {
             case WeaponFireState.InUse:
+                // Hagar's hold-to-load secondary keeps the slot WS_INUSE until its salvo is
+                // discharged. If the player chooses another weapon while still holding ATCK2,
+                // deferring this switch indefinitely leaves Hagar firing behind the newly
+                // selected viewmodel. Its wr_gonethink is explicitly the release-on-switch
+                // hook: run the ordinary Ready -> Drop path so it discharges the charged
+                // rockets ONCE, then advances through the normal drop/raise transition.
+                // Other weapons retain their regular busy-state switch deferral.
+                if (CurrentWeaponOf(st) is Hagar && st.HagarLoad > 0)
+                    goto case WeaponFireState.Ready;
+                return CurrentWeaponOf(st);
+
             case WeaponFireState.Raise:
-                // Busy mid fire/raise: defer the switch (QC just breaks); keep firing the current weapon.
+                // A weapon still raising cannot start its drop until the raise finishes.
                 return CurrentWeaponOf(st);
 
             case WeaponFireState.Drop:
