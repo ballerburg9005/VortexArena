@@ -138,7 +138,9 @@ public sealed class Hagar : Weapon
             // WrGoneThink releases the loaded rockets on switch; the driver still calls
             // WrThink on the outgoing weapon during WS_DROP for per-tick upkeep, so
             // without this gate it can begin charging AGAIN while the next gun raises.
-            if (loadableSecondary && actor.WeaponState(slot).State is not (WeaponFireState.Drop or WeaponFireState.Clear))
+            WeaponSlotState chargeState = actor.WeaponState(slot);
+            if (loadableSecondary && chargeState.SwitchWeaponId == chargeState.CurrentWeaponId
+                && chargeState.State is not (WeaponFireState.Drop or WeaponFireState.Clear))
                 AttackLoad(actor, slot);
 
             // QC: the primary only fires while NOT loading / awaiting reset (the hagar_load / hagar_loadblock
