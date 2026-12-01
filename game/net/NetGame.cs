@@ -3479,11 +3479,15 @@ public sealed partial class NetGame : Node3D
             float af = st.AttackFinished;
             if (!reloading && af > _viewmodelLastAttackFinished && _serverWorld is { } sw && af > (float)sw.Time)
                 _viewModel.PlayFireClip(fire2: st.FireAnimFrame == VortexArena.Common.Gameplay.Weapon.WFrameFire2);
-            else if (_serverWorld is { } sw2 && af <= (float)sw2.Time)
-                // Attack window closed (refire expired, no new shot): re-assert idle like Base's weapon state
-                // machine does explicitly (w_ready → weapon_thinkf(WFRAME_IDLE)). Needed because SOME fire
-                // clips are authored LOOPING (h_hagar fire loop=1) — the end-of-clip idle recovery never
-                // triggers on those and the gun pumped forever after the last rocket (playtest r12).
+            else if (_serverWorld is { } sw2
+                     && (af <= (float)sw2.Time
+                         || st.State is WeaponFireState.Ready or WeaponFireState.Drop or WeaponFireState.Clear))
+                // The fire ACTION ends when weapon_thinkf returns the slot to READY, even if the
+                // refire gate remains closed longer. Hagar's loaded salvo plays FIRE2 for its
+                // 0.2s load_animtime but cannot refire for 0.5s; waiting until ATTACK_FINISHED
+                // to stop its LOOPING fire2 clip would keep the gun pumping for an extra 0.3s.
+                // Keep the old timer fallback for weapons that stay INUSE continuously. This
+                // method only stops looping clips; non-looping shot animations finish normally.
                 _viewModel.StopLoopingFire();
             _viewmodelLastAttackFinished = af;
         }
