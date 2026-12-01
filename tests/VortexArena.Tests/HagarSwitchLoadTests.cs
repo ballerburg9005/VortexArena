@@ -87,10 +87,27 @@ public class HagarSwitchLoadTests : IDisposable
         Assert.Equal(4, st.HagarLoad);
         Assert.Equal(36f, p.GetResource(ResourceType.Rockets));
 
+        // Each loading tick reserves ONE rocket; nothing has fired while ATCK2 was held.
+        Assert.Equal(4, sounds.Count(s => s == "weapons/hagar_load.wav"));
+        Assert.DoesNotContain("weapons/hagar_fire.wav", sounds);
+
         Tick(1, secondary: false);
         Assert.Equal(0, st.HagarLoad);
         Assert.Equal(1, sounds.Count(s => s == "weapons/hagar_fire.wav"));
+        Assert.Equal(4, f.Entities.FindByClass("missile").Count(m => m.NetName == "hagar" && m.Owner == p));
         Assert.Equal(36f, p.GetResource(ResourceType.Rockets)); // consumed at load, not again at release
+        // QC weapon_thinkf(WFRAME_FIRE2, load_animtime): both the local host's
+        // ATTACK_FINISHED edge and remote viewmodel's FIRE2 state must be visible.
+        Assert.Equal(Weapon.WFrameFire2, st.FireAnimFrame);
+        Assert.True(st.AttackFinished > f.GameClock.Time);
+        Assert.Equal(WeaponFireState.InUse, st.State);
+        Assert.Equal(0.2f, hagar.Secondary.LoadAnimtime);
+
+        // Fire2 lasts only load_animtime (0.2s), while the reload/refire gate is 0.5s.
+        Tick(16, secondary: false);
+        Assert.Equal(WeaponFireState.Ready, st.State);
+        Assert.True(st.AttackFinished > f.GameClock.Time);
+        Assert.Equal(1, sounds.Count(s => s == "weapons/hagar_fire.wav"));
     }
 
     [Fact]
@@ -117,9 +134,14 @@ public class HagarSwitchLoadTests : IDisposable
         Inventory.SwitchWeapon(p, mortar);
         Tick(1, secondary: true); // the button is STILL held while the switch is requested
 
-        Assert.Equal(WeaponFireState.Drop, st.State); // no indefinite WS_INUSE deferral
+        // Stock Hagar drop delay can be zero; the scheduled drop think may already
+        // advance from Drop to Clear in this SAME tick. Both prove WS_INUSE is gone.
+        Assert.True(st.State is WeaponFireState.Drop or WeaponFireState.Clear,
+            $"Expected dropping/clear after Hagar discharge, got {st.State}");
         Assert.Equal(0, st.HagarLoad);                // wr_gonethink fired the loaded salvo
         Assert.Equal(1, sounds.Count(s => s == "weapons/hagar_fire.wav"));
+        Assert.Equal(Weapon.WFrameFire2, st.FireAnimFrame);
+        Assert.True(st.AttackFinished > f.GameClock.Time);
 
         Tick(12, secondary: true); // still held during the outgoing weapon's drop
         Assert.Equal(0, st.HagarLoad); // no new Hagar rockets accumulate behind the new model
