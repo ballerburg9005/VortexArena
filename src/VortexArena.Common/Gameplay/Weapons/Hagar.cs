@@ -74,6 +74,19 @@ public sealed class Hagar : Weapon
     private const int ItUnlimitedAmmo = 1 << 0;
 
 
+    // Opt-in diagnostics for a real local/server session; no output during normal play.
+    private static readonly bool TraceCharge = Environment.GetEnvironmentVariable("VA_HAGAR_TRACE") == "1";
+
+    private void ChargeTrace(Entity actor, WeaponSlotState st, string evt)
+    {
+        if (!TraceCharge) return;
+        VortexArena.Common.Diagnostics.Log.Info($"[hagar-trace] {evt} t={Api.Clock.Time:F3} " +
+            $"atck={st.ButtonAttack} atck2={st.ButtonAttack2} load={st.HagarLoad} " +
+            $"loadEnabled={SecondaryLoad} max={Secondary.LoadMax} speed={Secondary.LoadSpeed} hold={Secondary.LoadHold} " +
+            $"ammo={actor.GetResource(AmmoType)} unlimited={actor.UnlimitedAmmo} " +
+            $"step={st.HagarLoadStep:F3} state={st.State} current={st.CurrentWeaponId} target={st.SwitchWeaponId}");
+    }
+
     public Hagar()
     {
         NetName = "hagar";
@@ -218,6 +231,7 @@ public sealed class Hagar : Weapon
     // W_Hagar_Attack2 — a single bouncing rocket (the non-loaded secondary). hagar.qc
     private void AttackBounce(Entity actor, WeaponSlot slot)
     {
+        ChargeTrace(actor, actor.WeaponState(slot), "single-bounce");
         actor.TakeResource(AmmoType, Secondary.Ammo);
 
         QMath.AngleVectors(actor.Angles, out Vector3 forward, out _, out Vector3 up);
@@ -325,6 +339,7 @@ public sealed class Hagar : Weapon
                         actor.TakeResource(AmmoType, Secondary.Ammo); // W_DecreaseAmmo
                     st.State = WeaponFireState.InUse;
                     ++st.HagarLoad;
+                    ChargeTrace(actor, st, "loaded");
                     // SND_HAGAR_LOAD per-rocket tick (VOL_BASE*0.8 — "too loud according to most"), CH_WEAPON_B.
                     Api.Sound.Play(actor, SoundChannel.WeaponAuto, "weapons/hagar_load.wav", SoundLevels.VolBase * 0.8f, SoundLevels.AttenNorm);
 
@@ -360,6 +375,7 @@ public sealed class Hagar : Weapon
             // release if the player let go of ATCK2, or held it past the auto-release hold time.
             if (!atck2 || (stopped && st.HagarLoadStep < now && Secondary.LoadHold >= 0f))
             {
+                ChargeTrace(actor, st, !atck2 ? "release-button-up" : "release-hold-timeout");
                 st.State = WeaponFireState.Ready;
                 AttackLoadRelease(actor, slot);
             }
@@ -380,6 +396,7 @@ public sealed class Hagar : Weapon
         if (st.HagarLoad <= 0)
             return;
 
+        ChargeTrace(actor, st, "fire-salvo");
         int shots = st.HagarLoad; // QC: shots = hagar_load (the actual charged count, NOT load_max)
 
         // QC weapon_prepareattack_do(actor, weaponentity, true, refire): commit the alt-fire — drop the spawn
