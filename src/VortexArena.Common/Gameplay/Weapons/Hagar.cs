@@ -50,6 +50,7 @@ public sealed class Hagar : Weapon
         public float LifetimeRand;    // g_balance_hagar_secondary_lifetime_rand
         public float LoadMax;         // g_balance_hagar_secondary_load_max (rockets per full load)
         public float LoadSpeed;       // g_balance_hagar_secondary_load_speed (seconds per loaded rocket)
+        public float LoadAnimtime;    // g_balance_hagar_secondary_load_animtime (fire2 animation on discharge)
         public float LoadHold;        // g_balance_hagar_secondary_load_hold (auto-release hold time; <0 = never)
         public bool  LoadAbort;       // g_balance_hagar_secondary_load_abort (primary press unloads + aborts)
         public float LoadSpread;      // g_balance_hagar_secondary_load_spread
@@ -109,6 +110,7 @@ public sealed class Hagar : Weapon
         Secondary.LifetimeRand = Bal("g_balance_hagar_secondary_lifetime_rand", 0f);
         Secondary.LoadMax = Bal("g_balance_hagar_secondary_load_max", 4f);
         Secondary.LoadSpeed = Bal("g_balance_hagar_secondary_load_speed", 0.5f);
+        Secondary.LoadAnimtime = Bal("g_balance_hagar_secondary_load_animtime", 0.2f);
         Secondary.LoadHold = Bal("g_balance_hagar_secondary_load_hold", 4f);
         Secondary.LoadAbort = BalBool("g_balance_hagar_secondary_load_abort", true);
         Secondary.LoadSpread = Bal("g_balance_hagar_secondary_load_spread", 0.075f);
@@ -169,10 +171,12 @@ public sealed class Hagar : Weapon
     // Both modes lead at the primary projectile speed (matching the QC bot_aim call).
     public override float BotAimShotSpeed(float defaultSpeed) => Primary.Speed;
 
-    // Refire from the (cvar-seeded) balance blocks; the Hagar has no separate animtime cvar, so the refire
-    // doubles as the fire-anim length (return 0 animtime so only the refire timer gates).
+    // Xonotic's primary auto-fire advances its WFRAME_FIRE1 by primary_refire, while the
+    // non-loadable secondary uses WFRAME_FIRE2 for secondary_refire. The loaded burst's
+    // separate load_animtime (0.2s stock) is applied directly by AttackLoadRelease: it
+    // must NOT play a fire2 animation for every individual rocket while charging.
     public override float RefireFor(FireMode fire) => fire == FireMode.Secondary ? Secondary.Refire : Primary.Refire;
-    public override float AnimtimeFor(FireMode fire) => 0f;
+    public override float AnimtimeFor(FireMode fire) => fire == FireMode.Secondary ? Secondary.Refire : Primary.Refire;
 
     // W_Hagar_Attack — a single straight rapid rocket that bursts on impact. hagar.qc
     private void Attack(Entity actor, WeaponSlot slot)
@@ -427,15 +431,37 @@ public sealed class Hagar : Weapon
         Api.Sound.Play(actor, SoundChannel.WeaponAuto, "weapons/hagar_fire.wav");
         EffectEmitter.Emit("HAGAR_MUZZLEFLASH", shot.Origin, shot.Dir * 1000f, 1, except: actor);
 
-        // QC: schedule WFRAME_FIRE2 for load_animtime then w_ready, set hagar_loadstep = time + refire*rate, clear load.
+        // QC weapon_prepareattack_do(secondary, refire) followed by
+        // weapon_thinkf(WFRAME_FIRE2, load_animtime, w_ready). This loaded-burst path
+        // cannot call PrepareAttack: it has already reserved/pay-for ammo during the
+        // hold, and the release also occurs when ATCK2 is UP (or during wr_gonethink).
+        // Publish the SAME attack-finished edge/fire frame as ordinary weapons so both
+        // the listen-host viewmodel and remote WepentView play the real FIRE2 clip.
+        float now = Api.Clock.Time;
         float rate = WeaponRateFactor(actor);
-        WeaponFireDriver.ScheduleThink(st, Secondary.Refire * rate, static (pl, sl) =>
+        float refire = MathF.Max(0f, Secondary.Refire) * rate;
+        float animtime = MathF.Max(0f, Secondary.LoadAnimtime) * rate;
+        float frametime = WeaponFireDriver.WeaponFrameTime();
+        if (st.AttackFinished < now - frametime * 1.5f)
+            st.AttackFinished = now;
+        st.AttackFinished += refire;
+        st.FireAnimFrame = WFrameFire2;
+        ++st.BulletCounter;
+        if (animtime > 0f)
+        {
+            var (act, start) = AnimDecide.SetAction(
+                actor.AnimUpperAction, actor.AnimActionStart,
+                AnimDecide.AnimUpperAction.Shoot, now, restart: true);
+            actor.AnimUpperAction = act;
+            actor.AnimActionStart = start;
+        }
+        WeaponFireDriver.ScheduleThink(st, animtime, static (pl, sl) =>
         {
             WeaponSlotState s2 = pl.WeaponState(sl);
             if (s2.State == WeaponFireState.InUse)
                 s2.State = WeaponFireState.Ready;
         });
-        st.HagarLoadStep = Api.Clock.Time + Secondary.Refire * rate;
+        st.HagarLoadStep = now + refire;
         st.HagarLoad = 0;
     }
 
