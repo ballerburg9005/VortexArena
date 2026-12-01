@@ -3477,7 +3477,13 @@ public sealed partial class NetGame : Node3D
             // ATTACK_FINISHED bump: every shot pushes it forward. An int-frame rising edge can't re-trigger
             // during sustained fire; the AttackFinished VALUE change can.
             float af = st.AttackFinished;
-            if (!reloading && af > _viewmodelLastAttackFinished && _serverWorld is { } sw && af > (float)sw.Time)
+            if (!reloading && st.CurrentWeaponId == p.ActiveWeaponId
+                && af > _viewmodelLastAttackFinished && _serverWorld is { } sw && af > (float)sw.Time)
+                // The owner exposes a new FIRE2 edge when Hagar releases its charge on
+                // wr_gonethink, but Inventory.SwitchWeapon has already changed the
+                // selected id. Do not play the outgoing Hagar's fire2 on the incoming
+                // weapon model during the lower/raise transition. Only animate a fire
+                // event whose physical slot and selected weapon still agree.
                 _viewModel.PlayFireClip(fire2: st.FireAnimFrame == VortexArena.Common.Gameplay.Weapon.WFrameFire2);
             else if (_serverWorld is { } sw2
                      && (af <= (float)sw2.Time
