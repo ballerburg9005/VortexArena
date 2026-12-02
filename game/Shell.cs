@@ -341,6 +341,17 @@ public partial class Shell : Node
             RouteRemoteCommand,                      // pure-client fallback: DP clc_stringcmd to the remote server (or print a hint at the menu)
             () => MatchRunning && !_paused);         // recapture the mouse on close only inside a live match
 
+        // Xonotic's shipped xonotic-client.cfg defines weapon_vortex, weapon_electro,
+        // weapon_group_N, etc. as EMPTY aliases, filled by its own CSQC after connection.
+        // Native NetGame has no Xonotic CSQC to fill them, so intercept native weapon
+        // commands BEFORE the interpreter dispatches those empty aliases. A console
+        // command queues a C2S input impulse until the console closes; bound-key presses
+        // take their immediate path directly through NetGame.RunBoundCommand.
+        Func<string, string, bool>? previousHostCommand = MenuState.Interp!.HostCommandHandler;
+        MenuState.Interp.HostCommandHandler = (verb, line) =>
+            (_netGame?.TryQueueConsoleWeaponCommand(verb) ?? false)
+            || (previousHostCommand?.Invoke(verb, line) ?? false);
+
         // --- the mod sandbox's draw layer (planning/specs/modding.md). Above the match HUD (layer 5), below
         //     the menu (10): a mod draws over the game, never over the menu or the console. Inert until a mod
         //     is loaded, which cl_allow_mods 0 (the default) prevents. ---
@@ -468,7 +479,7 @@ public partial class Shell : Node
         // --- the front-end menu, on a CanvasLayer above any 3D match ---
         _menuLayer = new CanvasLayer { Name = "MenuLayer", Layer = 10 };
         AddChild(_menuLayer);
-        _menu = new MenuRoot();
+        _menu = new MenuRoot { InMatch = () => MatchRunning };
         _menu.ResumeRequested += Resume;
         _menu.DisconnectRequested += ReturnToMainMenu;
         _menuLayer.AddChild(_menu); // MenuRoot._Ready shows the main menu
@@ -1313,6 +1324,16 @@ public partial class Shell : Node
             MapCommand = HandleLegacyMapCommand,
             // A level change (match end, vote, changelevel) puts the loading screen back up.
             ShowLoadingScreen = map => { ShowLoadingScreen(map); return _loadingScreen; },
+        };
+        // The standalone Xonotic client has no menu.dat. Route its CSQC Welcome (Join!/Spectate)
+        // and TeamSelect requests to the native dialogs; the original Uid2Name vote stays on the HUD.
+        legacy.NativeMenuCommand = (verb, name, args) =>
+        {
+            if (_legacyGame != legacy) return; // a disconnected session cannot open a late dialog
+            if (verb == "directmenu")
+                OpenMenuDialog(name, args, resumeOnClose: true);
+            else if (verb == "closemenu")
+                CloseMenuDialog(name, args);
         };
         legacy.ConnectionFailed = reason => HandleLegacyConnectionFailed(legacy, reason, address);
         legacy.Disconnected = () =>
